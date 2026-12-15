@@ -1,0 +1,46 @@
+#pragma once
+
+#define IDI_APP 101
+#define IDR_MENU 102
+#define IDR_ACCEL 103
+#define IDD_INPUT 104
+#define IDD_SOURCES 105
+#define IDD_ABOUT 106
+
+// Menu / accelerator commands
+#define IDM_IMPORT_FILE 1001
+#define IDM_IMPORT_URL 1002
+#define IDM_REFRESH 1003
+#define IDM_EXIT 1004
+#define IDM_GUIDE 1010
+#define IDM_FULLSCREEN 1011
+#define IDM_FOCUS_SEARCH 1012
+#define IDM_MUTE 1013
+#define IDM_STOP 1014
+#define IDM_NEXT_STREAM 1015
+#define IDM_SCAN_VISIBLE 1020
+#define IDM_SCAN_ALL 1021
+#define IDM_SCAN_STALE 1022
+#define IDM_SCAN_CANCEL 1023
+#define IDM_HIDE_OFFLINE 1024
+#define IDM_GRAB 1030
+#define IDM_GRAB_CANCEL 1031
+#define IDM_SOURCES 1032
+#define IDM_RELOAD_EPG 1033
+#define IDM_OPEN_DATA 1040
+#define IDM_ABOUT 1041
+// List context menu
+#define IDM_CTX_PLAY 1050
+#define IDM_CTX_FAV 1051
+#define IDM_CTX_SCAN 1052
+#define IDM_CTX_COPY 1053
+
+// Dialog controls
+#define IDC_INPUT_LABEL 2001
+#define IDC_INPUT_EDIT 2002
+#define IDC_SRC_LIST 2010
+#define IDC_SRC_EDIT 2011
+#define IDC_SRC_ADD 2012
+#define IDC_SRC_REMOVE 2013
+#define IDC_SRC_BROWSE 2014
+#define IDC_ABOUT_TEXT 2020

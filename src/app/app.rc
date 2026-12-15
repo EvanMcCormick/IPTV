@@ -1,0 +1,121 @@
+#include <windows.h>
+#include "resource.h"
+
+#pragma code_page(65001)
+
+IDI_APP ICON "app.ico"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&Import playlist file...\tCtrl+O", IDM_IMPORT_FILE
+        MENUITEM "Import playlist &URL...", IDM_IMPORT_URL
+        MENUITEM "&Refresh channel catalog", IDM_REFRESH
+        MENUITEM SEPARATOR
+        MENUITEM "Open &data folder", IDM_OPEN_DATA
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", IDM_EXIT
+    END
+    POPUP "&View"
+    BEGIN
+        MENUITEM "TV &Guide\tCtrl+G", IDM_GUIDE
+        MENUITEM "&Fullscreen\tF11", IDM_FULLSCREEN
+        MENUITEM "&Search\tCtrl+F", IDM_FOCUS_SEARCH
+        MENUITEM SEPARATOR
+        MENUITEM "&Mute\tCtrl+M", IDM_MUTE
+        MENUITEM "S&top\tCtrl+S", IDM_STOP
+        MENUITEM "&Next stream\tCtrl+N", IDM_NEXT_STREAM
+    END
+    POPUP "&Scan"
+    BEGIN
+        MENUITEM "Scan &visible channels\tF5", IDM_SCAN_VISIBLE
+        MENUITEM "Scan &all streams", IDM_SCAN_ALL
+        MENUITEM "Rescan &stale results", IDM_SCAN_STALE
+        MENUITEM "&Cancel scan", IDM_SCAN_CANCEL
+        MENUITEM SEPARATOR
+        MENUITEM "&Hide unreachable channels", IDM_HIDE_OFFLINE
+    END
+    POPUP "&Guide"
+    BEGIN
+        MENUITEM "&Grab guide data now", IDM_GRAB
+        MENUITEM "&Cancel grab", IDM_GRAB_CANCEL
+        MENUITEM "&Reload guide", IDM_RELOAD_EPG
+        MENUITEM SEPARATOR
+        MENUITEM "Extra XMLTV &sources...", IDM_SOURCES
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&About", IDM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "G", IDM_GUIDE, VIRTKEY, CONTROL
+    "F", IDM_FOCUS_SEARCH, VIRTKEY, CONTROL
+    "O", IDM_IMPORT_FILE, VIRTKEY, CONTROL
+    "M", IDM_MUTE, VIRTKEY, CONTROL
+    "S", IDM_STOP, VIRTKEY, CONTROL
+    "N", IDM_NEXT_STREAM, VIRTKEY, CONTROL
+    VK_F11, IDM_FULLSCREEN, VIRTKEY
+    VK_F5, IDM_SCAN_VISIBLE, VIRTKEY
+END
+
+IDD_INPUT DIALOGEX 0, 0, 320, 70
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SHELLFONT
+CAPTION "IPTV Viewer"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_INPUT_LABEL, 8, 8, 304, 10
+    EDITTEXT IDC_INPUT_EDIT, 8, 22, 304, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "OK", IDOK, 206, 48, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 262, 48, 50, 14
+END
+
+IDD_SOURCES DIALOGEX 0, 0, 340, 200
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SHELLFONT
+CAPTION "Extra XMLTV guide sources"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Guides from these URLs or files (.xml or .xml.gz) are merged with the grabbed guide.", -1, 8, 8, 324, 10
+    LISTBOX IDC_SRC_LIST, 8, 22, 324, 110, LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    EDITTEXT IDC_SRC_EDIT, 8, 138, 220, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "Browse...", IDC_SRC_BROWSE, 232, 138, 48, 14
+    PUSHBUTTON "Add", IDC_SRC_ADD, 284, 138, 48, 14
+    PUSHBUTTON "Remove selected", IDC_SRC_REMOVE, 8, 160, 80, 14
+    DEFPUSHBUTTON "Close", IDOK, 282, 180, 50, 14
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 280, 130
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_SHELLFONT
+CAPTION "About IPTV Viewer"
+FONT 9, "Segoe UI"
+BEGIN
+    ICON IDI_APP, -1, 8, 8, 21, 20
+    LTEXT "", IDC_ABOUT_TEXT, 40, 8, 232, 96
+    DEFPUSHBUTTON "OK", IDOK, 222, 110, 50, 14
+END
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,0
+ PRODUCTVERSION 1,0,0,0
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "IPTV Viewer"
+            VALUE "FileVersion", "1.0.0"
+            VALUE "ProductName", "IPTV Viewer"
+            VALUE "ProductVersion", "1.0.0"
+            VALUE "OriginalFilename", "IPTVViewer.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -110,6 +110,8 @@ docs       design notes
 
 ## Credits and licenses
 
+IPTV Viewer's own source code is released under the [MIT License](LICENSE). It uses:
+
 - [libVLC](https://www.videolan.org/vlc/libvlc.html) 3.0.24, VideoLAN, LGPL-2.1, loaded dynamically.
 - [iptv-org](https://github.com/iptv-org) channel data and EPG grabber: public domain (Unlicense).
 - [Node.js](https://nodejs.org) (MIT), [nlohmann/json](https://github.com/nlohmann/json) (MIT),

@@ -59,6 +59,8 @@ if (-not (Test-Path (Join-Path $vlcDir 'sdk\include\vlc\vlc.h'))) {
 $jsonDir = Join-Path $deps 'json\nlohmann'
 New-Item -ItemType Directory -Force $jsonDir | Out-Null
 Get-File "https://github.com/nlohmann/json/releases/download/$JsonVersion/json.hpp" (Join-Path $jsonDir 'json.hpp')
+# Compiled into the exe, so its MIT notice ships with the installer.
+Get-File "https://raw.githubusercontent.com/nlohmann/json/$JsonVersion/LICENSE.MIT" (Join-Path $deps 'json\LICENSE.MIT')
 
 # --- miniz (gzip for .xml.gz guides) ---------------------------------------
 $minizDir = Join-Path $deps 'miniz'

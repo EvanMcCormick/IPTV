@@ -18,7 +18,7 @@ IPTV Viewer is free. If it's useful to you, you can support its development:
 
 ## Download and install
 
-1. Download **`IPTVViewer-Setup-1.0.0.exe`** from the
+1. Download **`IPTVViewer-Setup-<version>.exe`** from the
    [latest release](https://github.com/EvanMcCormick/IPTV/releases/latest).
 2. Run it. It installs for your user account only, so it doesn't ask for administrator rights.
 3. Windows may show **"Windows protected your PC"**, because the installer isn't code-signed.
@@ -98,7 +98,7 @@ PowerShell 7, and git.
 
 ```powershell
 scripts\fetch-deps.ps1     # VLC 3.0.24 SDK + runtime, nlohmann/json, miniz, Node.js LTS, iptv-org/epg
-scripts\package.ps1        # build, run tests, stage files, make dist\IPTVViewer-Setup-1.0.0.exe
+scripts\package.ps1        # build, run tests, stage files, make dist\IPTVViewer-Setup-<version>.exe
 ```
 
 For development: `cmake --preset vs`, `cmake --build --preset release`, `ctest --preset release`.
@@ -121,7 +121,7 @@ IPTV Viewer's own source code is released under the [MIT License](LICENSE). It u
 - [Node.js](https://nodejs.org) (MIT), [nlohmann/json](https://github.com/nlohmann/json) (MIT),
   [miniz](https://github.com/richgel999/miniz) (MIT).
 
-The VLC, Node.js, iptv-org/epg and miniz license texts are installed in the `licenses` folder
+The license texts for IPTV Viewer and every bundled component are installed in the `licenses` folder
 of the install directory.
 
 ## Support

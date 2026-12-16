@@ -53,11 +53,26 @@ robocopy "$deps\epg" "$stage\epg\grabber" /E /NFL /NDL /NJH /NJS /NP /XD .git .g
 if ($LASTEXITCODE -ge 8) { throw 'robocopy failed' }
 Copy-Item "$deps\epg.commit" "$stage\epg\grabber.commit"
 # Licenses
+# A missing license text is a packaging error, not something to skip quietly.
+$json = "$deps\json\LICENSE.MIT"
+if (-not (Test-Path $json)) {
+    # Older deps folders predate this download; fetch just the license.
+    $jv = (Select-String -Path "$PSScriptRoot\fetch-deps.ps1" -Pattern "JsonVersion\s*=\s*'([^']+)'").Matches[0].Groups[1].Value
+    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/nlohmann/json/$jv/LICENSE.MIT" -OutFile $json
+}
 New-Item -ItemType Directory -Force "$stage\licenses" | Out-Null
-Copy-Item "$deps\vlc\COPYING.txt" "$stage\licenses\VLC-COPYING.txt" -ErrorAction SilentlyContinue
-Copy-Item "$deps\node\LICENSE" "$stage\licenses\Node-LICENSE.txt" -ErrorAction SilentlyContinue
-Copy-Item "$deps\epg\LICENSE" "$stage\licenses\iptv-org-epg-LICENSE.txt" -ErrorAction SilentlyContinue
-Copy-Item "$deps\miniz\LICENSE" "$stage\licenses\miniz-LICENSE.txt" -ErrorAction SilentlyContinue
+$licenses = [ordered]@{
+    "$root\LICENSE"         = 'IPTV-Viewer-LICENSE.txt'
+    "$deps\vlc\COPYING.txt" = 'VLC-COPYING.txt'
+    "$deps\node\LICENSE"    = 'Node-LICENSE.txt'
+    "$deps\epg\LICENSE"     = 'iptv-org-epg-LICENSE.txt'
+    "$deps\miniz\LICENSE"   = 'miniz-LICENSE.txt'
+    $json                   = 'nlohmann-json-LICENSE.txt'
+}
+foreach ($src in $licenses.Keys) {
+    if (-not (Test-Path $src)) { throw "license file missing: $src" }
+    Copy-Item $src "$stage\licenses\$($licenses[$src])"
+}
 
 $iscc = Find-Iscc
 Write-Host 'Compiling installer...'

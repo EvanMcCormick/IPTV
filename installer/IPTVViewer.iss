@@ -1,6 +1,6 @@
 ; Inno Setup script — built by scripts\package.ps1 (expects the staged tree in dist\stage).
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.0.1"
 #endif
 #define StageDir "..\dist\stage"
 

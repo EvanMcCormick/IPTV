@@ -146,7 +146,7 @@ enum : int {
     IDC_LIST = 3010, IDC_VIDEO, IDC_INFO, IDC_STREAMS, IDC_BTN_STOP, IDC_BTN_MUTE, IDC_VOLUME, IDC_BTN_FULL,
     IDC_STATUS, IDC_BTN_NEXT, IDC_LANGUAGE,
 };
-enum : UINT_PTR { TIMER_SEARCH = 1, TIMER_SCAN_REFRESH, TIMER_TICK, TIMER_AUTOGRAB, TIMER_SAVE };
+enum : UINT_PTR { TIMER_SEARCH = 1, TIMER_SCAN_REFRESH, TIMER_TICK, TIMER_AUTOGRAB, TIMER_SAVE, TIMER_FULLSCREEN };
 
 // Playback buffer presets for View > Buffer (IDM_BUFFER_FIRST + index).
 struct BufferPreset {
@@ -328,6 +328,9 @@ private:
 
     void ToggleFavorite(int c);
     void ToggleFullscreen();
+    void UpdateExitBar();          // full screen: show/hide the exit button, watch for Esc
+    void ShowVideoMenu(POINT pt);  // right-click on the video
+    static LRESULT CALLBACK ExitBarProc(HWND, UINT, WPARAM, LPARAM);
     void ShowListMenu(POINT pt);
     void OpenGuide();
     void ImportPlaylist(const std::string& source);
@@ -368,6 +371,11 @@ private:
     int splitX_ = 0;
     bool dragging_ = false;
     bool fullscreen_ = false;
+    // Full-screen exit button: a small owned popup at the top centre of the screen. It shows for a
+    // few seconds on entering full screen and whenever the mouse is near the top edge.
+    HWND exitBar_ = nullptr;
+    ULONGLONG exitBarUntil_ = 0;
+    bool exitBarHot_ = false, escWasDown_ = false;
     WINDOWPLACEMENT savedPlacement_{sizeof(WINDOWPLACEMENT)};
     LONG_PTR savedStyle_ = 0;
 };
@@ -404,6 +412,14 @@ int MainWindow::Run(int show) {
     ic.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     ic.lpszClassName = L"IPTVInfo";
     RegisterClassExW(&ic);
+
+    WNDCLASSEXW xc{sizeof xc};
+    xc.style = CS_HREDRAW | CS_VREDRAW;
+    xc.lpfnWndProc = ExitBarProc;
+    xc.hInstance = inst_;
+    xc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+    xc.lpszClassName = L"IPTVExitBar";
+    RegisterClassExW(&xc);
     RegisterGuideClass(inst_);
 
     hwnd_ = CreateWindowExW(0, wc.lpszClassName, L"IPTV Viewer", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
@@ -450,7 +466,11 @@ LRESULT CALLBACK MainWindow::VideoProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PostMessageW(GetParent(h), WM_COMMAND, IDM_FULLSCREEN, 0);
             return 0;
         case WM_RBUTTONUP:
-            PostMessageW(GetParent(h), WM_COMMAND, IDM_FULLSCREEN, 0);
+            if (auto* main = Self(GetParent(h))) {
+                POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(h, &pt);
+                main->ShowVideoMenu(pt);
+            }
             return 0;
         case WM_PAINT: {
             PAINTSTRUCT ps;
@@ -1174,8 +1194,37 @@ void MainWindow::ToggleFullscreen() {
         GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
         SetWindowPos(hwnd_, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
                      mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+
+        // Exit button: a rounded pill, "(x) Exit full screen  Esc", at the top centre.
+        const wchar_t* label = L"Exit full screen";
+        const wchar_t* key = L"Esc";
+        HDC dc = GetDC(hwnd_);
+        HGDIOBJ old = SelectObject(dc, big_);
+        SIZE ls{}, ks{};
+        GetTextExtentPoint32W(dc, label, (int)wcslen(label), &ls);
+        SelectObject(dc, font_);
+        GetTextExtentPoint32W(dc, key, (int)wcslen(key), &ks);
+        SelectObject(dc, old);
+        ReleaseDC(hwnd_, dc);
+        int h = Scale(hwnd_, 52), pad = Scale(hwnd_, 10), circle = h - 2 * pad;
+        int w = pad + circle + Scale(hwnd_, 12) + ls.cx + Scale(hwnd_, 14) + ks.cx + Scale(hwnd_, 12) + pad + Scale(hwnd_, 6);
+        int x = (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2, y = mi.rcMonitor.top + Scale(hwnd_, 18);
+        exitBar_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE, L"IPTVExitBar", L"Exit full screen",
+                                   WS_POPUP, x, y, w, h, hwnd_, nullptr, inst_, this);
+        if (exitBar_) {
+            SetLayeredWindowAttributes(exitBar_, 0, 230, LWA_ALPHA);
+            SetWindowRgn(exitBar_, CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h), FALSE);
+            ShowWindow(exitBar_, SW_SHOWNOACTIVATE);
+        }
+        exitBarUntil_ = GetTickCount64() + 3500;  // announce how to leave, then get out of the way
+        exitBarHot_ = false;
+        escWasDown_ = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+        SetTimer(hwnd_, TIMER_FULLSCREEN, 100, nullptr);
     } else {
         fullscreen_ = false;
+        KillTimer(hwnd_, TIMER_FULLSCREEN);
+        if (exitBar_) DestroyWindow(exitBar_);
+        exitBar_ = nullptr;
         SetWindowLongPtrW(hwnd_, GWL_STYLE, savedStyle_);
         SetMenu(hwnd_, LoadMenuW(inst_, MAKEINTRESOURCEW(IDR_MENU)));
         SyncMenuChecks();
@@ -1188,6 +1237,136 @@ void MainWindow::ToggleFullscreen() {
         UpdateStatus();
     }
     Layout();
+}
+
+void MainWindow::UpdateExitBar() {
+    if (!fullscreen_) return;
+    // Is IPTV Viewer the app in front? (The video surface belongs to libVLC's own thread, so
+    // check the process rather than a specific window.)
+    DWORD pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    bool active = pid == GetCurrentProcessId();
+
+    // Esc. Polled as well as handled in the message loop: once the video has been clicked,
+    // keyboard focus can sit in libVLC's window, whose keys never reach our message loop.
+    // Esc that closes an open menu (such as the right-click menu) is not "leave full screen".
+    GUITHREADINFO gti{sizeof gti};
+    bool inMenu = GetGUIThreadInfo(GetCurrentThreadId(), &gti) && (gti.flags & GUI_INMENUMODE);
+    bool escDown = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    bool escPressed = active && !inMenu && escDown && !escWasDown_;
+    escWasDown_ = escDown;
+    if (escPressed) {
+        ToggleFullscreen();
+        return;
+    }
+    if (!exitBar_) return;
+
+    POINT pt;
+    GetCursorPos(&pt);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+    RECT bar;
+    GetWindowRect(exitBar_, &bar);
+    bool over = PtInRect(&bar, pt) != FALSE;
+    bool nearTop = active && PtInRect(&mi.rcMonitor, pt) && pt.y < mi.rcMonitor.top + Scale(hwnd_, 120);
+    ULONGLONG now = GetTickCount64();
+    if (over || nearTop) exitBarUntil_ = std::max(exitBarUntil_, now + 1500);
+
+    bool show = now < exitBarUntil_;
+    if (show != (IsWindowVisible(exitBar_) != FALSE)) ShowWindow(exitBar_, show ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (over != exitBarHot_) {
+        exitBarHot_ = over;
+        InvalidateRect(exitBar_, nullptr, FALSE);
+    }
+}
+
+LRESULT CALLBACK MainWindow::ExitBarProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)((CREATESTRUCTW*)lp)->lpCreateParams);
+    auto* self = (MainWindow*)GetWindowLongPtrW(h, GWLP_USERDATA);
+    switch (msg) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;  // clicking it must not pull focus off the video
+        case WM_LBUTTONUP:
+            if (self) PostMessageW(self->hwnd_, WM_COMMAND, IDM_FULLSCREEN, 0);
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC wdc = BeginPaint(h, &ps);
+            RECT rc;
+            GetClientRect(h, &rc);
+            int w = rc.right, ht = rc.bottom;
+            HDC dc = CreateCompatibleDC(wdc);
+            HBITMAP bmp = CreateCompatibleBitmap(wdc, w, ht);
+            HGDIOBJ oldBmp = SelectObject(dc, bmp);
+
+            bool hot = self && self->exitBarHot_;
+            HBRUSH bg = CreateSolidBrush(hot ? RGB(58, 58, 58) : RGB(30, 30, 30));
+            FillRect(dc, &rc, bg);
+            DeleteObject(bg);
+
+            int pad = Scale(h, 10), d = ht - 2 * pad;
+            RECT circle{pad, pad, pad + d, pad + d};
+            // Circle: red when hovered, outlined otherwise.
+            HPEN pen = CreatePen(PS_SOLID, std::max(2, Scale(h, 2)), RGB(235, 235, 235));
+            HBRUSH fill = hot ? CreateSolidBrush(RGB(196, 43, 28)) : (HBRUSH)GetStockObject(NULL_BRUSH);
+            HGDIOBJ oldPen = SelectObject(dc, pen), oldBrush = SelectObject(dc, fill);
+            Ellipse(dc, circle.left, circle.top, circle.right, circle.bottom);
+            int inset = d * 3 / 10;  // the X sits inside the circle
+            MoveToEx(dc, circle.left + inset, circle.top + inset, nullptr);
+            LineTo(dc, circle.right - inset, circle.bottom - inset);
+            MoveToEx(dc, circle.right - inset - 1, circle.top + inset, nullptr);
+            LineTo(dc, circle.left + inset - 1, circle.bottom - inset);
+            SelectObject(dc, oldPen);
+            SelectObject(dc, oldBrush);
+            DeleteObject(pen);
+            if (hot) DeleteObject(fill);
+
+            SetBkMode(dc, TRANSPARENT);
+            RECT tr{circle.right + Scale(h, 12), 0, w, ht};
+            if (self) SelectObject(dc, self->big_);
+            SetTextColor(dc, RGB(240, 240, 240));
+            DrawTextW(dc, L"Exit full screen", -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            // "Esc" as a key cap on the right.
+            if (self) SelectObject(dc, self->font_);
+            SIZE ks{};
+            GetTextExtentPoint32W(dc, L"Esc", 3, &ks);
+            int kw = ks.cx + Scale(h, 12), kh = ks.cy + Scale(h, 6);
+            RECT key{w - pad - Scale(h, 6) - kw, (ht - kh) / 2, w - pad - Scale(h, 6), (ht - kh) / 2 + kh};
+            HPEN kp = CreatePen(PS_SOLID, 1, RGB(150, 150, 150));
+            oldPen = SelectObject(dc, kp);
+            oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            RoundRect(dc, key.left, key.top, key.right, key.bottom, Scale(h, 6), Scale(h, 6));
+            SelectObject(dc, oldPen);
+            SelectObject(dc, oldBrush);
+            DeleteObject(kp);
+            SetTextColor(dc, RGB(190, 190, 190));
+            DrawTextW(dc, L"Esc", -1, &key, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            BitBlt(wdc, 0, 0, w, ht, dc, 0, 0, SRCCOPY);
+            SelectObject(dc, oldBmp);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            EndPaint(h, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+void MainWindow::ShowVideoMenu(POINT pt) {
+    bool playing = playState_ != PlayState::Idle;
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, IDM_FULLSCREEN, fullscreen_ ? L"E&xit full screen\tEsc" : L"&Full screen\tF11");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(m, MF_STRING | (player_.Muted() ? MF_CHECKED : 0), IDM_MUTE, L"&Mute\tCtrl+M");
+    AppendMenuW(m, MF_STRING | (playing ? 0 : MF_GRAYED), IDM_NEXT_STREAM, L"&Next stream\tCtrl+N");
+    AppendMenuW(m, MF_STRING | (playing ? 0 : MF_GRAYED), IDM_STOP, L"&Stop\tCtrl+S");
+    SetForegroundWindow(hwnd_);
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
+    DestroyMenu(m);
 }
 
 void MainWindow::ShowListMenu(POINT pt) {
@@ -1549,6 +1728,9 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     // Persist scan results (from scans and playback failures) every few seconds,
                     // so a crash or forced close loses little.
                     if (++ticks_ % 5 == 0) app_.scans.SaveIfDirty();
+                    break;
+                case TIMER_FULLSCREEN:
+                    UpdateExitBar();
                     break;
                 case TIMER_SAVE:
                     KillTimer(hwnd_, TIMER_SAVE);

@@ -54,7 +54,9 @@ Everything you change is saved immediately and restored next time.
 - **Playback**: HLS, MPEG-TS, DASH, RTMP, RTSP and anything else VLC plays, with per-stream
   User-Agent and Referer. **View › Buffer** trades delay for smoothness, from 0.3 s (lowest
   delay) to 20 s (unstable connections), and applies to the playing stream immediately.
-  Fullscreen with F11 or a double-click on the video.
+  **Full screen** with F11, Alt+Enter, the Fullscreen button or a double-click on the video. To leave it,
+  press Esc, or move the mouse to the top of the screen and click **Exit full screen**; right-click the
+  video for the same option plus Mute, Next stream and Stop.
 - **Scanner**: HLS streams are checked down to the first video segment, so a playlist that loads
   but whose video 404s counts as dead. Geo-block and HTML error pages are detected too. Results
   are kept for 24 hours (**Scan › Rescan stale results** refreshes older ones) and saved as they
@@ -73,7 +75,8 @@ Everything you change is saved immediately and restored next time.
 | Space / click ★ | Toggle favorite |
 | F5 | Scan channels matching the filters (including ones hidden by Online only) |
 | Ctrl+G | TV guide |
-| F11 / Esc | Fullscreen / exit fullscreen |
+| F11 or Alt+Enter / Esc | Full screen / leave full screen |
+| Right-click the video | Full screen, Mute, Next stream, Stop |
 | Ctrl+F | Search |
 | Ctrl+N | Next stream for this channel |
 | Ctrl+M / Ctrl+S | Mute / stop |

@@ -1,32 +1,67 @@
 # IPTV Viewer
 
-A native Windows IPTV player (C++20 / Win32) built on **libVLC**, fed by the
-[iptv-org](https://github.com/iptv-org) catalog, with a **TV guide** and a **stream scanner**
-that hides channels whose streams are unreachable.
+A native Windows IPTV player built on **libVLC** (the engine behind VLC). It browses the
+~12,000 free-to-air channels collected by [iptv-org](https://github.com/iptv-org), checks which
+streams actually work, and shows a **TV guide** with what's on now and next.
+
+- **Stream scanner**: tests every stream and hides the dead ones, so the list shows only channels
+  that play.
+- **TV guide**: built-in listings grabber; Now/Next under the video and a full timeline grid.
+- **Filters**: search, country, category, language, "Online only" and favorites.
+- **Remembers everything**: filters, favorites, volume, buffer, last channel and scan results
+  survive restarts and even crashes.
+- **Self-contained**: one installer, no VLC, Node.js or admin rights needed.
+
+## Download and install
+
+1. Download **`IPTVViewer-Setup-1.0.0.exe`** from the
+   [latest release](https://github.com/EvanMcCormick/IPTV/releases/latest).
+2. Run it. It installs for your user account only, so it doesn't ask for administrator rights.
+3. Windows may show **"Windows protected your PC"**, because the installer isn't code-signed.
+   Click **More info → Run anyway**.
+
+**Requirements:** 64-bit Windows 10 or 11, and an internet connection (the channel list is
+downloaded on first start, then refreshed every 12 hours).
+
+To uninstall, use **Settings › Apps › Installed apps › IPTV Viewer**. Your settings and scan
+results stay in `%LOCALAPPDATA%\IPTVViewer`; delete that folder to remove them too.
+
+## Getting started
+
+1. **Pick some filters** at the top: for example a country and a language.
+2. **Press F5** to scan. Every stream matching your filters is tested in the background
+   (32 at a time); dead channels disappear as results arrive. Tick **Online only** to see just the
+   channels that passed.
+3. **Double-click a channel** to play it. If a stream fails or stalls, the player moves on to that
+   channel's next stream by itself.
+4. **Star your favorites** (click ★ or press Space). Tick **★ Favorites** to list only them.
+5. **Open the TV guide** with **Ctrl+G** and click **Grab guide now**. It fetches two days of
+   listings for your favorites (or, with no favorites, the online channels in the list).
+   Now/Next then appears under the video and in the list's "On now" column.
+
+Everything you change is saved immediately and restored next time.
 
 ## Features
 
-- **Channel browser**: ~10k channels from `iptv-org/api` (channels, streams, logos, guides),
-  with search, country, category and language filters, "Online only", favorites (★), and M3U/M3U8
-  import (file or URL). Languages come from iptv-org's feed data, per playable stream; imported
-  playlists can supply them with `tvg-language`.
-- **Playback via libVLC 3**: HLS, MPEG-TS, DASH, RTMP and so on. Per-stream User-Agent and Referer.
-  When a stream fails or stalls, it switches to the channel's next stream automatically.
-  View › Buffer sets how much to buffer, from 0.3 s (lowest delay) to 20 s (unstable connections),
-  and applies to the playing stream immediately. Fullscreen with F11 or a double-click.
-- **Remembers everything**: filters, Online only, favorites, buffer, volume and the last channel are
-  saved as soon as they change, and scan results every few seconds while a scan runs. A crash or
-  forced close loses almost nothing, and the next start opens exactly where you left off.
-- **Scanner**: probes each stream with 32 parallel workers and gives up after 6 s. HLS is checked down to
-  the first media segment, so "playlist loads but segments 404" counts as dead. Geo-block and HTML
-  pages are detected too. Results are cached for 24 h, and unreachable channels are hidden
-  (Scan › Hide unreachable).
-- **TV guide**: bundles the [iptv-org/epg](https://github.com/iptv-org/epg) grabber with a portable
-  Node.js. It grabs listings for your favorites (or the online channels listed) and shows
-  Now/Next under the video, plus a full timeline grid (Ctrl+G). You can merge in extra XMLTV sources
-  (`.xml` / `.xml.gz`, URL or file) under Guide › Extra XMLTV sources.
+- **Channel browser**: channels, streams, logos and guide sources from
+  [iptv-org/api](https://github.com/iptv-org/api). Filter by country, category and language
+  (taken from each playable stream's feed), search by name, and keep favorites.
+  **File › Import playlist** adds your own M3U/M3U8 playlists, from a file or a URL.
+- **Playback**: HLS, MPEG-TS, DASH, RTMP, RTSP and anything else VLC plays, with per-stream
+  User-Agent and Referer. **View › Buffer** trades delay for smoothness, from 0.3 s (lowest
+  delay) to 20 s (unstable connections), and applies to the playing stream immediately.
+  Fullscreen with F11 or a double-click on the video.
+- **Scanner**: HLS streams are checked down to the first video segment, so a playlist that loads
+  but whose video 404s counts as dead. Geo-block and HTML error pages are detected too. Results
+  are kept for 24 hours (**Scan › Rescan stale results** refreshes older ones) and saved as they
+  arrive. **Scan › Hide unreachable** controls whether dead channels are listed.
+- **TV guide**: bundles the [iptv-org/epg](https://github.com/iptv-org/epg) grabber with a
+  portable Node.js. Grabs re-run automatically every 12 hours while the app is open. The guide
+  window shows a timeline with a now-line; hover a programme for its description, double-click
+  to watch. **Guide › Extra XMLTV sources** merges in other guides (`.xml` or `.xml.gz`, URL or
+  file).
 
-## Shortcuts
+## Keyboard shortcuts
 
 | Key | Action |
 |---|---|
@@ -38,31 +73,52 @@ that hides channels whose streams are unreachable.
 | Ctrl+F | Search |
 | Ctrl+N | Next stream for this channel |
 | Ctrl+M / Ctrl+S | Mute / stop |
+| Ctrl+O | Import a playlist file |
 
-## Build
+## Troubleshooting
 
-Requirements: Visual Studio 2026 (Build Tools or IDE) with C++ and CMake, PowerShell 7, git.
+- **A channel won't play.** Many iptv-org streams are geo-blocked or short-lived. Try **Next
+  stream** (Ctrl+N), rescan with F5, or raise **View › Buffer** on a slow connection.
+- **The guide is empty for a channel.** Not every channel has a listings source in iptv-org; the
+  info strip says "No guide source for this channel" when that's the case. Some listing sites
+  also rate-limit the grabber: the guide log then shows one line such as
+  `! 213× programtv.onet.pl: HTTP 429 Too Many Requests`. The listings still load; only extra
+  details such as descriptions may be missing.
+- **Logs and crash reports** are in `%LOCALAPPDATA%\IPTVViewer` (`app.log`, `*.dmp`);
+  **File › Open data folder** opens it.
+
+## Building from source
+
+Requirements: Visual Studio 2026 (IDE or Build Tools) with the C++ workload and CMake,
+PowerShell 7, and git.
 
 ```powershell
-scripts\fetch-deps.ps1     # VLC 3.0.24 SDK+runtime, nlohmann/json, miniz, Node LTS, iptv-org/epg
-scripts\package.ps1        # build, run tests, stage, make dist\IPTVViewer-Setup-1.0.0.exe
+scripts\fetch-deps.ps1     # VLC 3.0.24 SDK + runtime, nlohmann/json, miniz, Node.js LTS, iptv-org/epg
+scripts\package.ps1        # build, run tests, stage files, make dist\IPTVViewer-Setup-1.0.0.exe
 ```
 
 For development: `cmake --preset vs`, `cmake --build --preset release`, `ctest --preset release`.
-
-## Layout
+The app runs from `build\Release\IPTVViewer.exe`.
 
 ```
 src/core   util, http (WinHTTP + watchdog), catalog (iptv-org JSON + M3U), scanner, epg (XMLTV + grabber), settings
 src/app    Win32 UI: main window, guide window, libVLC player
 tests      core tests with an in-process loopback HTTP fixture server
 installer  Inno Setup script (per-user install, no admin)
+docs       design notes
 ```
 
-User data lives in `%LOCALAPPDATA%\IPTVViewer` (catalog cache, `scan.json`, `guide.xml`,
-`settings.json`, `app.log`, crash dumps).
+## Credits and licenses
 
-## Notes
+- [libVLC](https://www.videolan.org/vlc/libvlc.html) 3.0.24, VideoLAN, LGPL-2.1, loaded dynamically.
+- [iptv-org](https://github.com/iptv-org) channel data and EPG grabber: public domain (Unlicense).
+- [Node.js](https://nodejs.org) (MIT), [nlohmann/json](https://github.com/nlohmann/json) (MIT),
+  [miniz](https://github.com/richgel999/miniz) (MIT).
 
-Streams are third-party links collected by iptv-org; availability and legality vary by region.
-libVLC is LGPL-2.1 and loaded dynamically. The iptv-org data and grabber are public domain.
+The VLC, Node.js, iptv-org/epg and miniz license texts are installed in the `licenses` folder
+of the install directory.
+
+## Disclaimer
+
+IPTV Viewer hosts no streams. It plays publicly listed links collected by iptv-org; whether a
+stream works, and whether it's legal to watch where you are, varies by region and broadcaster.

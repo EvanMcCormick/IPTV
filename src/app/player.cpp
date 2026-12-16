@@ -73,7 +73,7 @@ void Player::OnEvent(const ::libvlc_event_t* ev, void* p) {
     PostMessageW(self->notify_, WM_APP_PLAYER, (WPARAM)e, self->gen_.load());
 }
 
-void Player::Play(const Stream& s) {
+void Player::Play(const Stream& s, int bufferMs) {
     if (!mp_) return;
     ++gen_;
     buffer_ = 0;
@@ -85,6 +85,10 @@ void Player::Play(const Stream& s) {
     if (!s.userAgent.empty()) libvlc_media_add_option(m, (":http-user-agent=" + s.userAgent).c_str());
     if (!s.referrer.empty()) libvlc_media_add_option(m, (":http-referrer=" + s.referrer).c_str());
     libvlc_media_add_option(m, ":http-reconnect");
+    // Per-stream buffer; network-caching covers http/hls, live-caching covers rtmp/rtsp/udp.
+    auto ms = std::to_string(bufferMs);
+    libvlc_media_add_option(m, (":network-caching=" + ms).c_str());
+    libvlc_media_add_option(m, (":live-caching=" + ms).c_str());
     libvlc_media_player_set_media(mp_, m);
     libvlc_media_release(m);
     libvlc_media_player_play(mp_);

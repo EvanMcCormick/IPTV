@@ -16,8 +16,11 @@ struct Settings {
     int grabEveryHours = 12;                  // 0 = never automatically
     int grabMaxChannels = 300;
     int volume = 80;
+    int bufferMs = 1500;                      // libVLC network caching per stream
     std::string lastChannel;
-    std::string country, category;            // last filter
+    std::string country, category, language; // last filter ("" = all)
+    bool onlineOnly = false;
+    bool favoritesOnly = false;
 
     void Load();
     void Save() const;

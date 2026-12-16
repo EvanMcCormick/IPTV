@@ -21,7 +21,7 @@ public:
     ~Player() { Shutdown(); }
     void Shutdown();  // stop and release libVLC (idempotent)
     bool Init(HWND video, HWND notify, std::string& error);
-    void Play(const Stream& s);
+    void Play(const Stream& s, int bufferMs);
     void Stop();
     void SetVolume(int v);
     void SetMute(bool m);

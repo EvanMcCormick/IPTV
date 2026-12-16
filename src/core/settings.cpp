@@ -24,8 +24,12 @@ void Settings::Load() {
         grabMaxChannels = std::clamp(j.value("grabMaxChannels", grabMaxChannels), 1, 5000);
         volume = std::clamp(j.value("volume", volume), 0, 150);
         lastChannel = j.value("lastChannel", lastChannel);
+        bufferMs = std::clamp(j.value("bufferMs", bufferMs), 100, 60000);
         country = j.value("country", country);
         category = j.value("category", category);
+        language = j.value("language", language);
+        onlineOnly = j.value("onlineOnly", onlineOnly);
+        favoritesOnly = j.value("favoritesOnly", favoritesOnly);
     } catch (const std::exception& e) {
         Log("settings.json unreadable: %s", e.what());
     }
@@ -37,8 +41,10 @@ void Settings::Save() const {
            {"scanConcurrency", scanConcurrency}, {"scanTimeoutMs", scanTimeoutMs},
            {"grabDays", grabDays},           {"grabEveryHours", grabEveryHours},
            {"grabMaxChannels", grabMaxChannels}, {"volume", volume},
-           {"lastChannel", lastChannel},     {"country", country},
-           {"category", category}};
+           {"bufferMs", bufferMs},           {"lastChannel", lastChannel},
+           {"country", country},             {"category", category},
+           {"language", language},           {"onlineOnly", onlineOnly},
+           {"favoritesOnly", favoritesOnly}};
     WriteFileAtomic(DataDir() / L"settings.json", j.dump(2));
 }
 

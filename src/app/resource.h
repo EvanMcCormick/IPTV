@@ -30,6 +30,8 @@
 #define IDM_OPEN_DATA 1040
 #define IDM_ABOUT 1041
 // List context menu
+#define IDM_BUFFER_FIRST 1060
+#define IDM_BUFFER_LAST 1069
 #define IDM_CTX_PLAY 1050
 #define IDM_CTX_FAV 1051
 #define IDM_CTX_SCAN 1052

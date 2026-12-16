@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <regex>
+#include <set>
 #include <unordered_set>
 
 #include "http.h"
@@ -33,6 +34,18 @@ std::string Str(const json& o, const char* key) {
     auto it = o.find(key);
     if (it == o.end() || !it->is_string()) return {};
     return it->get<std::string>();
+}
+
+// A few feeds use ISO 639-2/B bibliographic codes where languages.json has 639-3.
+const std::string& NormalizeLanguage(const std::string& code) {
+    static const std::unordered_map<std::string, std::string> kBib = {
+        {"alb", "sqi"}, {"arm", "hye"}, {"baq", "eus"}, {"bur", "mya"}, {"chi", "zho"}, {"cze", "ces"},
+        {"dut", "nld"}, {"fre", "fra"}, {"geo", "kat"}, {"ger", "deu"}, {"gre", "ell"}, {"ice", "isl"},
+        {"mac", "mkd"}, {"mao", "mri"}, {"may", "msa"}, {"per", "fas"}, {"rum", "ron"}, {"slo", "slk"},
+        {"tib", "bod"}, {"wel", "cym"},
+    };
+    auto it = kBib.find(code);
+    return it == kBib.end() ? code : it->second;
 }
 
 std::vector<std::string> StrArray(const json& o, const char* key) {
@@ -69,6 +82,21 @@ Catalog BuildCatalog(const ApiJson& api) {
     for (auto& c : ParseArray(api.categories, "categories")) {
         auto id = Str(c, "id");
         if (!id.empty()) cat.categories[id] = Str(c, "name");
+    }
+
+    for (auto& l : ParseArray(api.languages, "languages")) {
+        auto code = Str(l, "code");
+        if (!code.empty()) cat.languages[code] = Str(l, "name");
+    }
+    // Feed languages: "channel@feed" -> codes, and each channel's main feed.
+    std::unordered_map<std::string, std::vector<std::string>> feedLangs, mainLangs;
+    for (auto& f : ParseArray(api.feeds, "feeds")) {
+        auto ch = Str(f, "channel"), id = Str(f, "id");
+        if (ch.empty()) continue;
+        auto langs = StrArray(f, "languages");
+        for (auto& l : langs) l = NormalizeLanguage(l);
+        if (f.value("is_main", false)) mainLangs[ch] = langs;
+        if (!id.empty()) feedLangs[ch + "@" + id] = std::move(langs);
     }
 
     std::unordered_set<std::string> blocked;
@@ -152,11 +180,24 @@ Catalog BuildCatalog(const ApiJson& api) {
     Catalog out;
     out.countries = std::move(cat.countries);
     out.categories = std::move(cat.categories);
+    out.languages = std::move(cat.languages);
     out.streams = std::move(cat.streams);
     for (auto& ch : cat.channels) {
         if (ch.streams.empty()) continue;
         int newIdx = (int)out.channels.size();
-        for (int s : ch.streams) out.streams[s].channel = newIdx;
+        std::set<std::string> langs;
+        for (int s : ch.streams) {
+            out.streams[s].channel = newIdx;
+            // A stream speaks its feed's languages; one without a feed is the main feed.
+            auto& feed = out.streams[s].feed;
+            const std::vector<std::string>* found = nullptr;
+            if (!feed.empty())
+                if (auto it = feedLangs.find(ch.id + "@" + feed); it != feedLangs.end()) found = &it->second;
+            if (!found)
+                if (auto it = mainLangs.find(ch.id); it != mainLangs.end()) found = &it->second;
+            if (found) langs.insert(found->begin(), found->end());
+        }
+        ch.languages.assign(langs.begin(), langs.end());
         out.byId.emplace(ch.id, newIdx);
         out.channels.push_back(std::move(ch));
     }
@@ -170,6 +211,7 @@ int ImportM3U(Catalog& cat, const std::string& text) {
     std::string title;
     std::string referrer, userAgent;
     bool pending = false;
+    std::unordered_map<std::string, std::string> langByName;  // lower-case name -> code, built on first use
 
     for (auto& raw : SplitLines(text)) {
         auto line = Trim(raw);
@@ -217,6 +259,25 @@ int ImportM3U(Catalog& cat, const std::string& text) {
                 if (attrs.count("group-title") && !attrs["group-title"].empty())
                     ch.categories.push_back(ToLower(attrs["group-title"]));
                 if (auto dot = baseId.rfind('.'); dot != std::string::npos) ch.country = ToUpper(baseId.substr(dot + 1));
+                if (attrs.count("tvg-language")) {
+                    if (langByName.empty())
+                        for (auto& [code, lname] : cat.languages) langByName.emplace(ToLower(lname), code);
+                    std::set<std::string> langs;
+                    std::string part;
+                    for (char c : attrs["tvg-language"] + ";") {
+                        if (c != ';' && c != ',') { part += c; continue; }
+                        auto lname = Trim(part);
+                        part.clear();
+                        if (lname.empty()) continue;
+                        auto it = langByName.find(ToLower(lname));
+                        if (it != langByName.end()) langs.insert(it->second);
+                        else {
+                            langs.insert(lname);
+                            cat.languages.emplace(lname, lname);
+                        }
+                    }
+                    ch.languages.assign(langs.begin(), langs.end());
+                }
                 idx = cat.AddChannel(std::move(ch));
             }
             bool dup = false;
@@ -246,7 +307,8 @@ Catalog LoadCatalog(bool forceRefresh, bool& fromCache, std::string& error,
     std::pair<const char*, std::string*> files[] = {
         {"channels", &api.channels}, {"streams", &api.streams},
         {"logos", &api.logos},       {"guides", &api.guides},         {"categories", &api.categories},
-        {"countries", &api.countries}, {"blocklist", &api.blocklist},
+        {"countries", &api.countries}, {"blocklist", &api.blocklist}, {"feeds", &api.feeds},
+        {"languages", &api.languages},
     };
     const int64_t maxAge = 12 * 3600;
     for (auto& [name, target] : files) {

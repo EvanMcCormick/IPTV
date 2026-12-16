@@ -498,7 +498,7 @@ bool RegisterGuideClass(HINSTANCE inst) {
     RegisterClassExW(&wc);
 
     WNDCLASSEXW gc{sizeof gc};
-    gc.style = CS_DBLCLKS;
+    gc.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW;  // full repaint on resize (now-line, centring)
     gc.lpfnWndProc = GridProc;
     gc.hInstance = inst;
     gc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -506,6 +506,7 @@ bool RegisterGuideClass(HINSTANCE inst) {
     RegisterClassExW(&gc);
 
     WNDCLASSEXW dc{sizeof dc};
+    dc.style = CS_HREDRAW | CS_VREDRAW;
     dc.lpfnWndProc = DetailProc;
     dc.hInstance = inst;
     dc.hCursor = LoadCursorW(nullptr, IDC_ARROW);

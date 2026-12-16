@@ -26,10 +26,15 @@ BEGIN
         MENUITEM "&Mute\tCtrl+M", IDM_MUTE
         MENUITEM "S&top\tCtrl+S", IDM_STOP
         MENUITEM "&Next stream\tCtrl+N", IDM_NEXT_STREAM
+        MENUITEM SEPARATOR
+        POPUP "&Buffer"
+        BEGIN
+            MENUITEM "placeholder", IDM_BUFFER_FIRST
+        END
     END
     POPUP "&Scan"
     BEGIN
-        MENUITEM "Scan &visible channels\tF5", IDM_SCAN_VISIBLE
+        MENUITEM "Scan &filtered channels\tF5", IDM_SCAN_VISIBLE
         MENUITEM "Scan &all streams", IDM_SCAN_ALL
         MENUITEM "Rescan &stale results", IDM_SCAN_STALE
         MENUITEM "&Cancel scan", IDM_SCAN_CANCEL

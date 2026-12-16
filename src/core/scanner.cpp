@@ -141,6 +141,7 @@ void ScanStore::Save() const {
     json j = json::object();
     {
         std::lock_guard lk(m_);
+        dirty_ = false;
         for (auto& [url, r] : map_) {
             json v{{"s", (int)r.status}, {"l", r.latencyMs}, {"t", r.checkedAt}};
             if (!r.reason.empty()) v["r"] = r.reason;
@@ -159,11 +160,21 @@ ScanRecord ScanStore::Get(const std::string& url) const {
 void ScanStore::Put(const std::string& url, const ScanRecord& r) {
     std::lock_guard lk(m_);
     map_[url] = r;
+    dirty_ = true;
 }
 
 bool ScanStore::Empty() const {
     std::lock_guard lk(m_);
     return map_.empty();
+}
+
+bool ScanStore::SaveIfDirty() {
+    {
+        std::lock_guard lk(m_);
+        if (!dirty_) return false;
+    }
+    Save();
+    return true;
 }
 
 // ---------------------------------------------------------------------------

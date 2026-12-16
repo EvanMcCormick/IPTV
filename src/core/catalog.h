@@ -31,6 +31,7 @@ struct Channel {
     std::string logo;
     std::vector<int> streams;      // indices into Catalog::streams
     std::vector<GuideRef> guides;  // grabber sources
+    std::vector<std::string> languages;  // sorted ISO 639-3 codes spoken on its streams' feeds
     bool imported = false;         // came from a user M3U
 };
 
@@ -39,6 +40,7 @@ struct Catalog {
     std::vector<Stream> streams;
     std::map<std::string, std::string> countries;   // code -> "🇺🇸 United States"
     std::map<std::string, std::string> categories;  // id -> name
+    std::map<std::string, std::string> languages;   // code -> name
     std::unordered_map<std::string, int> byId;      // channel id -> index
 
     int FindChannel(const std::string& id) const;
@@ -47,7 +49,7 @@ struct Catalog {
 
 // Raw JSON texts of the iptv-org API endpoints (any may be empty).
 struct ApiJson {
-    std::string channels, streams, logos, guides, categories, countries, blocklist;
+    std::string channels, streams, logos, guides, categories, countries, blocklist, feeds, languages;
 };
 
 // Build a catalog from iptv-org API JSON. Drops NSFW, closed and blocklisted channels.

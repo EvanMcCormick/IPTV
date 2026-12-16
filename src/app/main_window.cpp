@@ -144,9 +144,21 @@ namespace {
 enum : int {
     IDC_SEARCH = 3001, IDC_COUNTRY, IDC_CATEGORY, IDC_ONLINE, IDC_FAVS, IDC_BTN_SCAN, IDC_BTN_GUIDE,
     IDC_LIST = 3010, IDC_VIDEO, IDC_INFO, IDC_STREAMS, IDC_BTN_STOP, IDC_BTN_MUTE, IDC_VOLUME, IDC_BTN_FULL,
-    IDC_STATUS, IDC_BTN_NEXT,
+    IDC_STATUS, IDC_BTN_NEXT, IDC_LANGUAGE,
 };
-enum : UINT_PTR { TIMER_SEARCH = 1, TIMER_SCAN_REFRESH, TIMER_TICK, TIMER_AUTOGRAB };
+enum : UINT_PTR { TIMER_SEARCH = 1, TIMER_SCAN_REFRESH, TIMER_TICK, TIMER_AUTOGRAB, TIMER_SAVE };
+
+// Playback buffer presets for View > Buffer (IDM_BUFFER_FIRST + index).
+struct BufferPreset {
+    int ms;
+    const wchar_t* label;
+};
+const BufferPreset kBufferPresets[] = {
+    {300, L"&Minimal (0.3 s, lowest delay)"}, {1000, L"&1 second"},  {1500, L"1.&5 seconds (default)"},
+    {3000, L"&3 seconds"},                    {5000, L"&5 seconds"}, {10000, L"1&0 seconds"},
+    {20000, L"&20 seconds (unstable connections)"},
+};
+static_assert(std::size(kBufferPresets) <= IDM_BUFFER_LAST - IDM_BUFFER_FIRST + 1);
 enum Col { COL_FAV, COL_STATUS, COL_NAME, COL_COUNTRY, COL_NOW };
 
 const COLORREF kOnline = RGB(30, 160, 70), kOffline = RGB(200, 50, 50), kUnknown = RGB(200, 140, 20),
@@ -301,6 +313,7 @@ private:
     void OnCatalog(CatalogLoad* load);
     void LoadEpgAsync();
     void FillFilterCombos();
+    std::vector<int> FilteredChannels(bool byStatus) const;  // byStatus: apply online/offline hiding
     void Refilter();
     void UpdateStatus();
 
@@ -319,10 +332,13 @@ private:
     void OpenGuide();
     void ImportPlaylist(const std::string& source);
     int SelectedChannel() const;
+    void SettingsChanged();  // saves settings.json shortly (coalesces bursts such as volume drags)
+    void SyncMenuChecks();
+    void SetBuffer(int ms);
 
     HINSTANCE inst_;
     HWND hwnd_ = nullptr;
-    HWND search_{}, country_{}, category_{}, online_{}, favs_{}, btnScan_{}, btnGuide_{};
+    HWND search_{}, country_{}, category_{}, language_{}, online_{}, favs_{}, btnScan_{}, btnGuide_{};
     HWND list_{}, video_{}, info_{}, streams_{}, btnStop_{}, btnMute_{}, volume_{}, btnFull_{}, btnNext_{},
         status_{};
     HFONT font_{}, bold_{}, big_{};
@@ -335,7 +351,9 @@ private:
     std::atomic<bool> shuttingDown_{false};
     bool catalogLoading_ = false, catalogFromCache_ = false, epgLoading_ = false;
     std::string catalogError_, progressText_;
-    std::vector<std::string> countryCodes_, categoryIds_;
+    std::vector<std::string> countryCodes_, categoryIds_, languageCodes_;
+    int ticks_ = 0, scanRefreshes_ = 0;
+    std::vector<int> scanOnly_;  // set by ScanChannel for one StartScan call
     std::atomic<int> scanOnline_{0};
     std::string lastScanSummary_;
 
@@ -369,7 +387,9 @@ int MainWindow::Run(int show) {
     RegisterClassExW(&wc);
 
     WNDCLASSEXW vc{sizeof vc};
-    vc.style = CS_DBLCLKS;
+    // H/VREDRAW: these panels centre or right-align their drawing, so a resize must repaint
+    // all of it, not just the newly exposed strip.
+    vc.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW;
     vc.lpfnWndProc = VideoProc;
     vc.hInstance = inst_;
     vc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -378,6 +398,7 @@ int MainWindow::Run(int show) {
     RegisterClassExW(&vc);
 
     WNDCLASSEXW ic{sizeof ic};
+    ic.style = CS_HREDRAW | CS_VREDRAW;
     ic.lpfnWndProc = InfoProc;
     ic.hInstance = inst_;
     ic.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -446,7 +467,7 @@ LRESULT CALLBACK MainWindow::VideoProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 else if (main->playState_ == PlayState::Failed) text = Widen(main->playMessage_);
                 else if (main->playState_ == PlayState::Opening) text = L"Connecting...";
                 else if (main->playState_ == PlayState::Idle)
-                    text = L"Double-click a channel to watch.\nF5 scans the listed channels and hides the dead ones.";
+                    text = L"Double-click a channel to watch.\nPress F5 to check which channels matching your filters are online.";
             }
             if (!text.empty()) {
                 SetBkMode(dc, TRANSPARENT);
@@ -577,9 +598,10 @@ void MainWindow::OnCreate() {
     SendMessageW(search_, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search channels (Ctrl+F)");
     country_ = child(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, IDC_COUNTRY);
     category_ = child(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, IDC_CATEGORY);
+    language_ = child(WC_COMBOBOXW, L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, IDC_LANGUAGE);
     online_ = child(WC_BUTTONW, L"Online only", WS_TABSTOP | BS_AUTOCHECKBOX, IDC_ONLINE);
     favs_ = child(WC_BUTTONW, L"★ Favorites", WS_TABSTOP | BS_AUTOCHECKBOX, IDC_FAVS);
-    btnScan_ = child(WC_BUTTONW, L"Scan listed (F5)", WS_TABSTOP, IDC_BTN_SCAN);
+    btnScan_ = child(WC_BUTTONW, L"Scan (F5)", WS_TABSTOP, IDC_BTN_SCAN);
     btnGuide_ = child(WC_BUTTONW, L"TV Guide", WS_TABSTOP, IDC_BTN_GUIDE);
 
     list_ = child(WC_LISTVIEWW, L"",
@@ -616,7 +638,9 @@ void MainWindow::OnCreate() {
     app_.settings.Load();
     app_.scans.Load();
     SendMessageW(volume_, TBM_SETPOS, TRUE, app_.settings.volume);
-    CheckMenuItem(GetMenu(hwnd_), IDM_HIDE_OFFLINE, app_.settings.hideOffline ? MF_CHECKED : MF_UNCHECKED);
+    Button_SetCheck(online_, app_.settings.onlineOnly ? BST_CHECKED : BST_UNCHECKED);
+    Button_SetCheck(favs_, app_.settings.favoritesOnly ? BST_CHECKED : BST_UNCHECKED);
+    SyncMenuChecks();
 
     std::string err;
     if (!player_.Init(video_, hwnd_, err)) {
@@ -650,14 +674,15 @@ void MainWindow::Layout() {
         MoveWindow(h, x, y, w, hgt ? hgt : rowH, TRUE);
         x += w + gap;
     };
-    int searchW = std::max(Scale(hwnd_, 160), std::min(Scale(hwnd_, 320), (int)rc.right - Scale(hwnd_, 900)));
+    int searchW = std::max(Scale(hwnd_, 150), std::min(Scale(hwnd_, 320), (int)rc.right - Scale(hwnd_, 930)));
     place(search_, searchW);
-    place(country_, Scale(hwnd_, 190), Scale(hwnd_, 400));
-    place(category_, Scale(hwnd_, 150), Scale(hwnd_, 400));
+    place(country_, Scale(hwnd_, 170), Scale(hwnd_, 400));
+    place(category_, Scale(hwnd_, 140), Scale(hwnd_, 400));
+    place(language_, Scale(hwnd_, 140), Scale(hwnd_, 400));
     place(online_, Scale(hwnd_, 96));
     place(favs_, Scale(hwnd_, 96));
-    place(btnScan_, Scale(hwnd_, 120));
-    place(btnGuide_, Scale(hwnd_, 90));
+    place(btnScan_, Scale(hwnd_, 86));
+    place(btnGuide_, Scale(hwnd_, 80));
 
     int top = pad + rowH + pad;
     int bottom = rc.bottom - statusH - pad;
@@ -778,9 +803,11 @@ void MainWindow::LoadEpgAsync() {
 void MainWindow::FillFilterCombos() {
     auto& cat = *app_.catalog;
     std::set<std::string> countries, categories;
+    std::map<std::string, int> languages;  // code -> channel count
     for (auto& ch : cat.channels) {
         if (!ch.country.empty()) countries.insert(ch.country);
         for (auto& c : ch.categories) categories.insert(c);
+        for (auto& l : ch.languages) ++languages[l];
     }
     countryCodes_.assign(countries.begin(), countries.end());
     std::sort(countryCodes_.begin(), countryCodes_.end(), [&](auto& a, auto& b) {
@@ -811,38 +838,65 @@ void MainWindow::FillFilterCombos() {
         if (id == app_.settings.category) sel = (int)i + 1;
     }
     SendMessageW(category_, CB_SETCURSEL, sel, 0);
+
+    // Languages: sorted by name, labelled with how many channels speak them.
+    languageCodes_.clear();
+    for (auto& [code, n] : languages) languageCodes_.push_back(code);
+    auto langName = [&](const std::string& code) {
+        auto it = cat.languages.find(code);
+        return it != cat.languages.end() && !it->second.empty() ? it->second : code;
+    };
+    std::sort(languageCodes_.begin(), languageCodes_.end(),
+              [&](auto& a, auto& b) { return _stricmp(langName(a).c_str(), langName(b).c_str()) < 0; });
+    SendMessageW(language_, CB_RESETCONTENT, 0, 0);
+    SendMessageW(language_, CB_ADDSTRING, 0, (LPARAM)L"All languages");
+    sel = 0;
+    for (size_t i = 0; i < languageCodes_.size(); ++i) {
+        auto& code = languageCodes_[i];
+        std::string label = langName(code) + " (" + WithCommas((long long)languages[code]) + ")";
+        SendMessageW(language_, CB_ADDSTRING, 0, (LPARAM)Widen(label).c_str());
+        if (code == app_.settings.language) sel = (int)i + 1;
+    }
+    SendMessageW(language_, CB_SETCURSEL, sel, 0);
 }
 
-void MainWindow::Refilter() {
+std::vector<int> MainWindow::FilteredChannels(bool byStatus) const {
     auto& cat = *app_.catalog;
     wchar_t buf[256];
     GetWindowTextW(search_, buf, (int)std::size(buf));
     std::string q = Trim(Narrow(buf));
-    int ci = (int)SendMessageW(country_, CB_GETCURSEL, 0, 0);
-    int ki = (int)SendMessageW(category_, CB_GETCURSEL, 0, 0);
-    std::string country = ci > 0 && ci <= (int)countryCodes_.size() ? countryCodes_[ci - 1] : "";
-    std::string category = ki > 0 && ki <= (int)categoryIds_.size() ? categoryIds_[ki - 1] : "";
-    app_.settings.country = country;
-    app_.settings.category = category;
-    bool onlineOnly = Button_GetCheck(online_) == BST_CHECKED;
-    bool favsOnly = Button_GetCheck(favs_) == BST_CHECKED;
+    // Filters come from settings (restored at startup, updated by the controls), so a
+    // filter that matches nothing in this catalog is ignored rather than forgotten.
+    auto has = [](const std::vector<std::string>& v, const std::string& x) {
+        return std::find(v.begin(), v.end(), x) != v.end();
+    };
+    const auto& s = app_.settings;
+    std::string country = has(countryCodes_, s.country) ? s.country : "";
+    std::string category = has(categoryIds_, s.category) ? s.category : "";
+    std::string language = has(languageCodes_, s.language) ? s.language : "";
 
-    int keepSel = SelectedChannel();
-    app_.visible.clear();
+    std::vector<int> out;
     for (int i = 0; i < (int)cat.channels.size(); ++i) {
         auto& ch = cat.channels[i];
         if (!country.empty() && ch.country != country) continue;
-        if (!category.empty() && std::find(ch.categories.begin(), ch.categories.end(), category) == ch.categories.end())
-            continue;
-        if (favsOnly && !app_.settings.favorites.count(ch.id)) continue;
+        if (!category.empty() && !has(ch.categories, category)) continue;
+        if (!language.empty() && !std::binary_search(ch.languages.begin(), ch.languages.end(), language)) continue;
+        if (s.favoritesOnly && !s.favorites.count(ch.id)) continue;
         if (!q.empty() && !IContains(ch.name, q) && !IContains(ch.id, q)) continue;
-        if (onlineOnly || app_.settings.hideOffline) {
+        if (byStatus && (s.onlineOnly || s.hideOffline)) {
             auto st = app_.StateOf(i).status;
-            if (onlineOnly && st != StreamStatus::Online) continue;
+            if (s.onlineOnly && st != StreamStatus::Online) continue;
             if (st == StreamStatus::Offline && i != current_) continue;
         }
-        app_.visible.push_back(i);
+        out.push_back(i);
     }
+    return out;
+}
+
+void MainWindow::Refilter() {
+    auto& cat = *app_.catalog;
+    int keepSel = SelectedChannel();
+    app_.visible = FilteredChannels(true);
     std::stable_sort(app_.visible.begin(), app_.visible.end(), [&](int a, int b) {
         return _stricmp(cat.channels[a].name.c_str(), cat.channels[b].name.c_str()) < 0;
     });
@@ -888,7 +942,7 @@ void MainWindow::UpdateStatus() {
     SendMessageW(status_, SB_SETTEXTW, 2, (LPARAM)Widen(p2).c_str());
     EnableMenuItem(GetMenu(hwnd_), IDM_SCAN_CANCEL, scanner_.Running() ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(GetMenu(hwnd_), IDM_GRAB_CANCEL, app_.grabber.Running() ? MF_ENABLED : MF_GRAYED);
-    SetWindowTextW(btnScan_, scanner_.Running() ? L"Cancel scan" : L"Scan listed (F5)");
+    SetWindowTextW(btnScan_, scanner_.Running() ? L"Cancel scan" : L"Scan (F5)");
 }
 
 // ---- scanning ---------------------------------------------------------------
@@ -899,7 +953,9 @@ void MainWindow::StartScan(int mode) {
     std::vector<int> idx;
     int64_t now = NowUnix();
     if (mode == 0) {
-        for (int c : app_.visible)
+        // Everything the filters select, including channels hidden only for being offline or
+        // unscanned: with "Online only" on, an unscanned list is empty until it is scanned.
+        for (int c : scanOnly_.empty() ? FilteredChannels(false) : scanOnly_)
             for (int s : cat.channels[c].streams) idx.push_back(s);
     } else {
         for (int s = 0; s < (int)cat.streams.size(); ++s) {
@@ -936,10 +992,9 @@ void MainWindow::StartScan(int mode) {
 
 void MainWindow::ScanChannel(int c) {
     if (scanner_.Running()) return;
-    std::vector<int> saved = app_.visible;
-    app_.visible = {c};
+    scanOnly_ = {c};
     StartScan(0);
-    app_.visible = saved;
+    scanOnly_.clear();
 }
 
 // ---- playback ---------------------------------------------------------------
@@ -948,6 +1003,7 @@ void MainWindow::PlayChannel(int c) {
     if (c < 0 || c >= (int)app_.catalog->channels.size()) return;
     current_ = c;
     app_.settings.lastChannel = app_.catalog->channels[c].id;
+    SettingsChanged();
     ranked_ = app_.RankedStreams(c);
     tried_.clear();
     FillStreamCombo();
@@ -967,7 +1023,7 @@ void MainWindow::PlayStream(int s) {
     tried_.insert(s);
     playState_ = PlayState::Opening;
     playStart_ = GetTickCount64();
-    player_.Play(app_.catalog->streams[s]);
+    player_.Play(app_.catalog->streams[s], app_.settings.bufferMs);
     for (int i = 0; i < (int)ranked_.size(); ++i)
         if (ranked_[i] == s) SendMessageW(streams_, CB_SETCURSEL, i, 0);
     InvalidateRect(video_, nullptr, FALSE);
@@ -1062,12 +1118,54 @@ void MainWindow::ToggleFavorite(int c) {
     else InvalidateRect(list_, nullptr, FALSE);
 }
 
+void MainWindow::SettingsChanged() {
+    // Coalesce bursts (volume drags, rapid filter changes) into one write shortly after.
+    SetTimer(hwnd_, TIMER_SAVE, 400, nullptr);
+}
+
+void MainWindow::SyncMenuChecks() {
+    HMENU menu = GetMenu(hwnd_);
+    if (!menu) return;
+    CheckMenuItem(menu, IDM_HIDE_OFFLINE, app_.settings.hideOffline ? MF_CHECKED : MF_UNCHECKED);
+    // Find the Buffer submenu (the popup holding IDM_BUFFER_FIRST) and fill it from the presets.
+    for (int top = 0; top < GetMenuItemCount(menu); ++top) {
+        HMENU sub = GetSubMenu(menu, top);
+        for (int i = 0; sub && i < GetMenuItemCount(sub); ++i) {
+            HMENU buf = GetSubMenu(sub, i);
+            if (!buf || GetMenuItemCount(buf) < 1) continue;
+            UINT first = GetMenuItemID(buf, 0);
+            if (first < IDM_BUFFER_FIRST || first > IDM_BUFFER_LAST) continue;
+            while (GetMenuItemCount(buf) > 0) DeleteMenu(buf, 0, MF_BYPOSITION);
+            int checked = -1;
+            for (int k = 0; k < (int)std::size(kBufferPresets); ++k) {
+                AppendMenuW(buf, MF_STRING, IDM_BUFFER_FIRST + k, kBufferPresets[k].label);
+                if (kBufferPresets[k].ms == app_.settings.bufferMs) checked = k;
+            }
+            if (checked >= 0)
+                CheckMenuRadioItem(buf, IDM_BUFFER_FIRST, IDM_BUFFER_FIRST + (int)std::size(kBufferPresets) - 1,
+                                   IDM_BUFFER_FIRST + checked, MF_BYCOMMAND);
+            return;
+        }
+    }
+}
+
+void MainWindow::SetBuffer(int ms) {
+    app_.settings.bufferMs = ms;
+    SyncMenuChecks();
+    SettingsChanged();
+    // Apply now: restart the current stream with the new buffer.
+    if (current_ >= 0 && currentStream_ >= 0 && playState_ != PlayState::Idle) {
+        tried_.clear();
+        PlayStream(currentStream_);
+    }
+}
+
 void MainWindow::ToggleFullscreen() {
     if (!fullscreen_) {
         GetWindowPlacement(hwnd_, &savedPlacement_);
         savedStyle_ = GetWindowLongPtrW(hwnd_, GWL_STYLE);
         fullscreen_ = true;
-        for (HWND c : {search_, country_, category_, online_, favs_, btnScan_, btnGuide_, list_, info_, streams_,
+        for (HWND c : {search_, country_, category_, language_, online_, favs_, btnScan_, btnGuide_, list_, info_, streams_,
                        btnStop_, btnMute_, volume_, btnFull_, btnNext_, status_})
             ShowWindow(c, SW_HIDE);
         SetMenu(hwnd_, nullptr);
@@ -1080,8 +1178,8 @@ void MainWindow::ToggleFullscreen() {
         fullscreen_ = false;
         SetWindowLongPtrW(hwnd_, GWL_STYLE, savedStyle_);
         SetMenu(hwnd_, LoadMenuW(inst_, MAKEINTRESOURCEW(IDR_MENU)));
-        CheckMenuItem(GetMenu(hwnd_), IDM_HIDE_OFFLINE, app_.settings.hideOffline ? MF_CHECKED : MF_UNCHECKED);
-        for (HWND c : {search_, country_, category_, online_, favs_, btnScan_, btnGuide_, list_, info_, streams_,
+        SyncMenuChecks();
+        for (HWND c : {search_, country_, category_, language_, online_, favs_, btnScan_, btnGuide_, list_, info_, streams_,
                        btnStop_, btnMute_, volume_, btnFull_, btnNext_, status_})
             ShowWindow(c, SW_SHOW);
         SetWindowPlacement(hwnd_, &savedPlacement_);
@@ -1130,11 +1228,27 @@ void MainWindow::OnCommand(int id, int code) {
             return;
         case IDC_COUNTRY:
         case IDC_CATEGORY:
-            if (code == CBN_SELCHANGE) Refilter();
+        case IDC_LANGUAGE:
+            if (code == CBN_SELCHANGE) {
+                HWND combo = id == IDC_COUNTRY ? country_ : id == IDC_CATEGORY ? category_ : language_;
+                auto& codes = id == IDC_COUNTRY ? countryCodes_ : id == IDC_CATEGORY ? categoryIds_ : languageCodes_;
+                auto& target = id == IDC_COUNTRY    ? app_.settings.country
+                               : id == IDC_CATEGORY ? app_.settings.category
+                                                    : app_.settings.language;
+                int i = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
+                target = i > 0 && i <= (int)codes.size() ? codes[i - 1] : "";
+                SettingsChanged();
+                Refilter();
+            }
             return;
         case IDC_ONLINE:
         case IDC_FAVS:
-            if (code == BN_CLICKED) Refilter();
+            if (code == BN_CLICKED) {
+                app_.settings.onlineOnly = Button_GetCheck(online_) == BST_CHECKED;
+                app_.settings.favoritesOnly = Button_GetCheck(favs_) == BST_CHECKED;
+                SettingsChanged();
+                Refilter();
+            }
             return;
         case IDC_STREAMS:
             if (code == CBN_SELCHANGE) {
@@ -1198,7 +1312,8 @@ void MainWindow::OnCommand(int id, int code) {
         case IDM_SCAN_CANCEL: scanner_.Cancel(); return;
         case IDM_HIDE_OFFLINE:
             app_.settings.hideOffline = !app_.settings.hideOffline;
-            CheckMenuItem(GetMenu(hwnd_), IDM_HIDE_OFFLINE, app_.settings.hideOffline ? MF_CHECKED : MF_UNCHECKED);
+            SyncMenuChecks();
+            SettingsChanged();
             Refilter();
             return;
         case IDM_GRAB:
@@ -1244,6 +1359,10 @@ void MainWindow::OnCommand(int id, int code) {
             return;
         }
         case IDM_CTX_PLAY: PlayChannel(SelectedChannel()); return;
+        default:
+            if (id >= IDM_BUFFER_FIRST && id < IDM_BUFFER_FIRST + (int)std::size(kBufferPresets))
+                SetBuffer(kBufferPresets[id - IDM_BUFFER_FIRST].ms);
+            return;
         case IDM_CTX_FAV: ToggleFavorite(SelectedChannel()); return;
         case IDM_CTX_SCAN: ScanChannel(SelectedChannel()); return;
         case IDM_CTX_COPY: {
@@ -1357,7 +1476,7 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SIZE: Layout(); return 0;
         case WM_GETMINMAXINFO: {
             auto* mmi = (MINMAXINFO*)lp;
-            mmi->ptMinTrackSize = {Scale(hwnd_, 900), Scale(hwnd_, 540)};
+            mmi->ptMinTrackSize = {Scale(hwnd_, 1040), Scale(hwnd_, 540)};
             return 0;
         }
         case WM_DPICHANGED: {
@@ -1373,6 +1492,7 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             if ((HWND)lp == volume_) {
                 app_.settings.volume = (int)SendMessageW(volume_, TBM_GETPOS, 0, 0);
                 player_.SetVolume(app_.settings.volume);
+                SettingsChanged();
             }
             return 0;
         case WM_SETCURSOR: {
@@ -1412,13 +1532,27 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                     Refilter();
                     break;
                 case TIMER_SCAN_REFRESH:
-                    InvalidateRect(list_, nullptr, FALSE);
-                    UpdateStatus();
+                    // Every 2 s, refilter so channels found online appear (and dead ones go)
+                    // while the scan runs; in between, just repaint the status dots.
+                    if (++scanRefreshes_ % 4 == 0) Refilter();
+                    else {
+                        InvalidateRect(list_, nullptr, FALSE);
+                        UpdateStatus();
+                    }
                     break;
                 case TIMER_TICK:
-                    if (playState_ == PlayState::Opening && GetTickCount64() - playStart_ > 15000)
+                    // A large buffer legitimately takes longer before the first frame.
+                    if (playState_ == PlayState::Opening &&
+                        GetTickCount64() - playStart_ > (ULONGLONG)std::max(15000, app_.settings.bufferMs + 10000))
                         Failover("timed out");
                     InvalidateRect(info_, nullptr, FALSE);
+                    // Persist scan results (from scans and playback failures) every few seconds,
+                    // so a crash or forced close loses little.
+                    if (++ticks_ % 5 == 0) app_.scans.SaveIfDirty();
+                    break;
+                case TIMER_SAVE:
+                    KillTimer(hwnd_, TIMER_SAVE);
+                    app_.settings.Save();
                     break;
                 case TIMER_AUTOGRAB: {
                     int hrs = app_.settings.grabEveryHours;
@@ -1447,7 +1581,7 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_SCAN_DONE: {
             KillTimer(hwnd_, TIMER_SCAN_REFRESH);
             scanner_.Join();
-            app_.scans.Save();
+            app_.scans.SaveIfDirty();
             lastScanSummary_ = (wp ? "Scan cancelled: " : "Scan done: ") + WithCommas(scanner_.Done()) + " checked, " +
                                WithCommas(scanOnline_.load()) + " online";
             Refilter();
@@ -1500,6 +1634,7 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_PLAYER: OnPlayerEvent((PlayerEvent)wp, lp); return 0;
         case WM_CLOSE:
             shuttingDown_ = true;
+            KillTimer(hwnd_, TIMER_SAVE);
             app_.settings.Save();
             scanner_.Cancel();
             app_.CancelGrab();
@@ -1510,7 +1645,7 @@ LRESULT MainWindow::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         case WM_DESTROY:
             player_.Shutdown();  // release libVLC while its window still exists
             scanner_.Join();
-            if (!app_.scans.Empty()) app_.scans.Save();
+            app_.scans.SaveIfDirty();
             if (catalogThread_.joinable()) catalogThread_.join();
             if (epgThread_.joinable()) epgThread_.join();
             PostQuitMessage(0);

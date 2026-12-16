@@ -43,9 +43,12 @@ public:
     ScanRecord Get(const std::string& url) const;
     void Put(const std::string& url, const ScanRecord& r);
     bool Empty() const;
+    // Saves only if something was Put since the last save; returns whether it saved.
+    bool SaveIfDirty();
 
 private:
     mutable std::mutex m_;
+    mutable bool dirty_ = false;  // guarded by m_
     std::unordered_map<std::string, ScanRecord> map_;
 };
 

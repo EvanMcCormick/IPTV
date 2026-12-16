@@ -7,10 +7,16 @@ that hides channels whose streams are unreachable.
 ## Features
 
 - **Channel browser**: ~10k channels from `iptv-org/api` (channels, streams, logos, guides),
-  with search, country and category filters, favorites (★), and M3U/M3U8 import (file or URL).
+  with search, country, category and language filters, "Online only", favorites (★), and M3U/M3U8
+  import (file or URL). Languages come from iptv-org's feed data, per playable stream; imported
+  playlists can supply them with `tvg-language`.
 - **Playback via libVLC 3**: HLS, MPEG-TS, DASH, RTMP and so on. Per-stream User-Agent and Referer.
-  When a stream fails or stalls for 15 s, it switches to the channel's next stream automatically.
-  Fullscreen with F11 or a double-click.
+  When a stream fails or stalls, it switches to the channel's next stream automatically.
+  View › Buffer sets how much to buffer, from 0.3 s (lowest delay) to 20 s (unstable connections),
+  and applies to the playing stream immediately. Fullscreen with F11 or a double-click.
+- **Remembers everything**: filters, Online only, favorites, buffer, volume and the last channel are
+  saved as soon as they change, and scan results every few seconds while a scan runs. A crash or
+  forced close loses almost nothing, and the next start opens exactly where you left off.
 - **Scanner**: probes each stream with 32 parallel workers and gives up after 6 s. HLS is checked down to
   the first media segment, so "playlist loads but segments 404" counts as dead. Geo-block and HTML
   pages are detected too. Results are cached for 24 h, and unreachable channels are hidden
@@ -26,7 +32,7 @@ that hides channels whose streams are unreachable.
 |---|---|
 | Enter / double-click | Play channel |
 | Space / click ★ | Toggle favorite |
-| F5 | Scan listed channels |
+| F5 | Scan channels matching the filters (including ones hidden by Online only) |
 | Ctrl+G | TV guide |
 | F11 / Esc | Fullscreen / exit fullscreen |
 | Ctrl+F | Search |

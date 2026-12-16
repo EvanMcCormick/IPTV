@@ -13,6 +13,7 @@
 #include "epg.h"
 #include "http.h"
 #include "scanner.h"
+#include "settings.h"
 #include "util.h"
 
 using namespace iptv;
@@ -145,6 +146,40 @@ static void TestM3U() {
         CHECK_EQ(s.feed, std::string("HD"));
     }
     CHECK(cat.FindChannel("m3u:No Id Channel") >= 0);
+
+    // tvg-language names map to known language codes; unknown names are kept as-is.
+    Catalog cat2;
+    cat2.languages["eng"] = "English";
+    ImportM3U(cat2, "#EXTINF:-1 tvg-language=\"English;Klingon\",Lang TV\nhttp://s/lang.m3u8\n");
+    int lt = cat2.FindChannel("m3u:Lang TV");
+    CHECK(lt >= 0);
+    if (lt >= 0) CHECK(cat2.channels[lt].languages == std::vector<std::string>({"Klingon", "eng"}));
+    CHECK_EQ(cat2.languages["Klingon"], std::string("Klingon"));
+}
+
+static void TestSettings() {
+    Settings s;
+    s.favorites = {"A.us", "B.uk"};
+    s.country = "US";
+    s.category = "news";
+    s.language = "eng";
+    s.onlineOnly = true;
+    s.favoritesOnly = true;
+    s.hideOffline = false;
+    s.bufferMs = 5000;
+    s.volume = 55;
+    s.lastChannel = "A.us";
+    s.Save();
+    Settings t;
+    t.Load();
+    CHECK(t.favorites == s.favorites);
+    CHECK_EQ(t.country, std::string("US"));
+    CHECK_EQ(t.category, std::string("news"));
+    CHECK_EQ(t.language, std::string("eng"));
+    CHECK(t.onlineOnly && t.favoritesOnly && !t.hideOffline);
+    CHECK_EQ(t.bufferMs, 5000);
+    CHECK_EQ(t.volume, 55);
+    CHECK_EQ(t.lastChannel, std::string("A.us"));
 }
 
 static void TestCatalogJoin() {
@@ -165,6 +200,7 @@ static void TestCatalogJoin() {
       {"channel":"E.de","title":"Echo","url":"http://e/1.m3u8"},
       {"channel":null,"title":"Orphan TV","url":"http://o/1.m3u8"},
       {"channel":null,"title":"orphan tv","url":"http://o/2.m3u8"},
+      {"channel":"Orphan.cz","title":"Czech One","url":"http://cz/1.m3u8"},
       {"channel":"A.us","title":"no url"}
     ])";
     api.blocklist = R"([{"channel":"E.de","reason":"dmca","ref":"x"}])";
@@ -175,9 +211,25 @@ static void TestCatalogJoin() {
     api.guides = R"([{"channel":"A.us","feed":null,"site":"tv.com","site_id":"1","site_name":"Alpha","lang":"en"}])";
     api.countries = R"([{"name":"United States","code":"US","languages":["eng"],"flag":"🇺🇸"}])";
     api.categories = R"([{"id":"news","name":"News"}])";
+    api.feeds = R"([
+      {"channel":"A.us","id":"SD","is_main":true,"languages":["eng"]},
+      {"channel":"A.us","id":"HD","is_main":false,"languages":["spa","eng"]},
+      {"channel":"D.fr","id":"SD","is_main":true,"languages":["fra"]},
+      {"channel":"Orphan.cz","id":"SD","is_main":true,"languages":["cze"]}
+    ])";
+    api.languages = R"([{"code":"eng","name":"English"},{"code":"spa","name":"Spanish"},{"code":"fra","name":"French"}])";
     auto cat = BuildCatalog(api);
+    if (int ai = cat.FindChannel("A.us"); ai >= 0) {
+        // Stream 1 has no feed -> main feed (eng); stream 2 is the HD feed (spa, eng).
+        CHECK(cat.channels[ai].languages == std::vector<std::string>({"eng", "spa"}));
+    }
+    CHECK_EQ(cat.languages["spa"], std::string("Spanish"));
+    if (int oi = cat.FindChannel("stream:orphan tv"); oi >= 0) CHECK(cat.channels[oi].languages.empty());
+    int cz = cat.FindChannel("Orphan.cz");  // unknown channel id, but its feed still names a language
+    CHECK(cz >= 0);
+    if (cz >= 0) CHECK(cat.channels[cz].languages == std::vector<std::string>({"ces"}));  // "cze" normalized
 
-    CHECK_EQ(cat.channels.size(), (size_t)2);  // Alpha + Orphan (Delta has no streams)
+    CHECK_EQ(cat.channels.size(), (size_t)3);  // Alpha, Orphan TV, Orphan.cz (Delta has no streams)
     int a = cat.FindChannel("A.us");
     CHECK(a >= 0);
     if (a >= 0) {
@@ -403,6 +455,16 @@ static void TestScanStore() {
     auto g = st2.Get("http://x");
     CHECK(g.status == StreamStatus::Offline && g.reason == "HTTP 404" && g.checkedAt == 42 && g.latencyMs == 7);
     CHECK(st2.Get("http://none").status == StreamStatus::Unscanned);
+
+    // SaveIfDirty writes only after a Put.
+    CHECK(!st2.SaveIfDirty());
+    r.reason = "HTTP 500";
+    st2.Put("http://y", r);
+    CHECK(st2.SaveIfDirty());
+    CHECK(!st2.SaveIfDirty());
+    ScanStore st3;
+    st3.Load();
+    CHECK_EQ(st3.Get("http://y").reason, std::string("HTTP 500"));
 }
 
 int main() {
@@ -417,6 +479,7 @@ int main() {
     TestXmltv();
     TestGrabberChannels();
     TestGrabLogFilter();
+    TestSettings();
     TestScanStore();
     TestScanner();
 

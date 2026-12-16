@@ -12,6 +12,10 @@ streams actually work, and shows a **TV guide** with what's on now and next.
   survive restarts and even crashes.
 - **Self-contained**: one installer, no VLC, Node.js or admin rights needed.
 
+IPTV Viewer is free. If it's useful to you, you can support its development:
+
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-FFDD00?logo=buymeacoffee&logoColor=black&style=for-the-badge)](https://buymeacoffee.com/evanmccormick)
+
 ## Download and install
 
 1. Download **`IPTVViewer-Setup-1.0.0.exe`** from the
@@ -119,6 +123,11 @@ IPTV Viewer's own source code is released under the [MIT License](LICENSE). It u
 
 The VLC, Node.js, iptv-org/epg and miniz license texts are installed in the `licenses` folder
 of the install directory.
+
+## Support
+
+If IPTV Viewer saves you time, [buy me a coffee](https://buymeacoffee.com/evanmccormick).
+Bug reports and ideas are welcome in [Issues](https://github.com/EvanMcCormick/IPTV/issues).
 
 ## Disclaimer
 

@@ -272,6 +272,50 @@ static void TestGrabberChannels() {
     CHECK(xml.find("C.us") == std::string::npos);
 }
 
+static void TestGrabLogFilter() {
+    GrabLogFilter f;
+    std::vector<std::string> shown;
+    auto feed = [&](const char* text) {
+        for (auto& line : SplitLines(text))
+            for (auto& s : f.Feed(line)) shown.push_back(s);
+    };
+    feed("\x1b[36mi\x1b[39m   [1/600] programtv.onet.pl (pl) - BBCFirst.uk - Dec 16, 2026 (23 programs)\n"
+         "AxiosError: Request failed with status code 429\n"
+         "at settle (D:\\x\\axios.cjs:2530:12)\n"
+         "at loadProgramDetails (D:\\x\\deps\\epg\\sites\\programtv.onet.pl\\programtv.onet.pl.config.js:83:16)\n"
+         "isAxiosError: true,\n"
+         "code: 'ERR_BAD_REQUEST',\n"
+         "headers: Object [AxiosHeaders] {\n"
+         "url: 'https://programtv.onet.pl/tv/a?entry=1',\n"
+         "statusMessage: 'Too Many Requests',\n"
+         "status: 429\n"
+         "}\n"
+         "AxiosError: Request failed with status code 429\n"
+         "url: 'https://programtv.onet.pl/tv/b?entry=2',\n"
+         "status: 429\n"
+         "}\n"
+         "i   [2/600] example.com (en) - A.us - Dec 16, 2026 (5 programs)\n"
+         "Error: timeout of 15000ms exceeded\n"
+         "at D:\\x\\deps\\epg\\sites\\example.com\\example.com.config.js:1:1\n"
+         "\xE2\x88\x9A   done in 00h 01m 27s\n");
+    for (auto& s : f.Finish()) shown.push_back(s);
+
+    std::string all;
+    for (auto& s : shown) all += s + "\n";
+    CHECK(all.find("isAxiosError") == std::string::npos);
+    CHECK(all.find("at settle") == std::string::npos);
+    CHECK(all.find("\x1b[") == std::string::npos);
+    CHECK(all.find("[1/600] programtv.onet.pl") != std::string::npos);
+    CHECK(all.find("[2/600] example.com") != std::string::npos);
+    CHECK(all.find("done in 00h 01m 27s") != std::string::npos);
+    // First 429 is reported once as it happens; the second only counts toward the summary.
+    CHECK(all.find("programtv.onet.pl: HTTP 429 Too Many Requests") != std::string::npos);
+    CHECK(all.find("example.com: timeout of 15000ms exceeded") != std::string::npos);
+    CHECK(all.find("2\xC3\x97 programtv.onet.pl: HTTP 429") != std::string::npos);
+    CHECK(all.find("true,") == std::string::npos);  // "isAxiosError: true," is not a new error
+    CHECK(shown.size() <= 8);
+}
+
 static void TestScanner() {
     FixtureServer srv;
     srv.routes["/ts"] = {200, TsBytes(8)};
@@ -372,6 +416,7 @@ int main() {
     TestCatalogJoin();
     TestXmltv();
     TestGrabberChannels();
+    TestGrabLogFilter();
     TestScanStore();
     TestScanner();
 

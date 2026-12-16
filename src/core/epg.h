@@ -55,6 +55,27 @@ std::filesystem::path GrabbedGuidePath();  // DataDir()/guide.xml
 // receives the number of channels that had a guide source.
 std::string BuildGrabberChannels(const Catalog& cat, const std::vector<int>& channels, int& count);
 
+// Condenses grabber console output for display. Node prints each failed request as a
+// multi-hundred-line error dump; this keeps the grabber's own status lines, reports the
+// first error of each kind per site as one line, and counts repeats for Finish().
+class GrabLogFilter {
+public:
+    std::vector<std::string> Feed(std::string_view rawLine);
+    std::vector<std::string> Finish();
+
+private:
+    void CloseError(std::vector<std::string>& out);
+
+    bool inError_ = false;
+    std::string message_, site_, host_, statusText_;
+    int status_ = 0;
+    struct Seen {
+        std::string key, label;
+        int count;
+    };
+    std::vector<Seen> seen_;  // first-seen order
+};
+
 // Runs the bundled grabber (<exe>\epg\node.exe + <exe>\epg\grabber) as a hidden child.
 class Grabber {
 public:

@@ -5,6 +5,8 @@
 #include <xmllite.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <ctime>
 #include <map>
 #include <set>
@@ -296,6 +298,143 @@ std::string BuildGrabberChannels(const Catalog& cat, const std::vector<int>& cha
 
 // ---------------------------------------------------------------------------
 
+// ---- GrabLogFilter ----------------------------------------------------------
+
+namespace {
+
+std::string StripAnsi(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[') {
+            i += 2;
+            while (i < s.size() && !(s[i] >= '@' && s[i] <= '~')) ++i;
+            continue;
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+// The grabber's own progress lines start with a log-level symbol and spaces:
+// "i   [3/600] site ...", "√   done in ...", "×   ...". Node prints ✔/✖/⚠/ℹ on some consoles.
+bool IsStatusLine(std::string_view s) {
+    static const char* const kSymbols[] = {"i", "\xE2\x88\x9A", "\xC3\x97", "\xE2\x9C\x94", "\xE2\x9C\x96",
+                                           "\xE2\x9A\xA0", "\xE2\x84\xB9", "\xE2\x80\xBC"};
+    for (const char* sym : kSymbols) {
+        std::string_view p(sym);
+        if (s.size() > p.size() + 1 && s.substr(0, p.size()) == p && s[p.size()] == ' ' && s[p.size() + 1] == ' ')
+            return true;
+    }
+    return false;
+}
+
+// "AxiosError: ...", "Error: ...", "TypeError: ..." -> message; otherwise empty.
+bool ParseErrorStart(std::string_view s, std::string& message) {
+    // Error class names are capitalised; this skips dump fields like "isAxiosError: true,".
+    if (s.empty() || !std::isupper((unsigned char)s[0])) return false;
+    size_t i = 0;
+    while (i < s.size() && std::isalpha((unsigned char)s[i])) ++i;
+    if (i < 5 || s.substr(i - 5, 5) != "Error" || i >= s.size() || s[i] != ':') return false;
+    message = Trim(s.substr(i + 1));
+    return true;
+}
+
+// Value of `key: 'value'` or `key: value,` when the line starts with key.
+bool FieldValue(std::string_view s, std::string_view key, std::string& value) {
+    if (s.size() <= key.size() + 1 || s.substr(0, key.size()) != key || s[key.size()] != ':') return false;
+    std::string v = Trim(s.substr(key.size() + 1));
+    while (!v.empty() && (v.back() == ',' || v.back() == '\'')) v.pop_back();
+    if (!v.empty() && v.front() == '\'') v.erase(0, 1);
+    value = v;
+    return !value.empty();
+}
+
+}  // namespace
+
+std::vector<std::string> GrabLogFilter::Feed(std::string_view rawLine) {
+    std::vector<std::string> out;
+    std::string line = Trim(StripAnsi(rawLine));
+    if (line.empty()) return out;
+
+    std::string message;
+    if (IsStatusLine(line)) {
+        if (inError_) CloseError(out);
+        out.push_back(line);
+        return out;
+    }
+    if (ParseErrorStart(line, message)) {
+        if (inError_) CloseError(out);
+        inError_ = true;
+        message_ = message;
+        site_.clear(); host_.clear(); statusText_.clear();
+        status_ = 0;
+        constexpr std::string_view kStatus = "Request failed with status code ";
+        if (StartsWith(message_, kStatus)) status_ = std::atoi(message_.c_str() + kStatus.size());
+        return out;
+    }
+    if (!inError_) {
+        if (StartsWith(line, "at ")) {  // a stack trace without its header line
+            inError_ = true;
+            message_ = "error";
+            site_.clear(); host_.clear(); statusText_.clear();
+            status_ = 0;
+        } else {
+            out.push_back(line);
+            return out;
+        }
+    }
+
+    // Inside an error dump: pick out what identifies it, show nothing.
+    std::string v;
+    for (std::string_view marker : {"\\sites\\", "/sites/"}) {
+        size_t at = line.find(marker);
+        if (site_.empty() && at != std::string::npos) {
+            size_t b = at + marker.size();
+            size_t e = line.find_first_of("\\/", b);
+            site_ = line.substr(b, e == std::string::npos ? std::string::npos : e - b);
+        }
+    }
+    if (host_.empty() && FieldValue(line, "url", v)) {
+        size_t b = v.find("://");
+        b = b == std::string::npos ? 0 : b + 3;
+        host_ = v.substr(b, v.find_first_of("/?:", b) - b);
+    }
+    if (status_ == 0 && (FieldValue(line, "status", v) || FieldValue(line, "statusCode", v))) status_ = std::atoi(v.c_str());
+    if (statusText_.empty() && (FieldValue(line, "statusMessage", v) || FieldValue(line, "statusText", v))) statusText_ = v;
+    return out;
+}
+
+void GrabLogFilter::CloseError(std::vector<std::string>& out) {
+    inError_ = false;
+    std::string who = !site_.empty() ? site_ : !host_.empty() ? host_ : "grabber";
+    std::string key, label;
+    if (status_ > 0) {
+        key = who + ": HTTP " + std::to_string(status_);
+        label = statusText_.empty() ? key : key + " " + statusText_;
+    } else {
+        key = label = who + ": " + (message_.size() > 160 ? message_.substr(0, 160) + "..." : message_);
+    }
+    for (auto& s : seen_) {
+        if (s.key == key) {
+            if (s.label == key) s.label = label;  // a later dump may carry the status text
+            ++s.count;
+            return;
+        }
+    }
+    seen_.push_back({key, label, 1});
+    out.push_back("! " + label);
+}
+
+std::vector<std::string> GrabLogFilter::Finish() {
+    std::vector<std::string> out;
+    if (inError_) CloseError(out);
+    for (auto& s : seen_)
+        if (s.count > 1) out.push_back("! " + std::to_string(s.count) + "\xC3\x97 " + s.label);
+    seen_.clear();
+    return out;
+}
+
 static fs::path GrabberRoot() { return ExeDir() / L"epg"; }
 
 bool Grabber::Available(std::string* why) {
@@ -334,7 +473,7 @@ bool Grabber::Start(const std::string& channelsXml, int days, OnLine onLine, OnE
     auto root = GrabberRoot();
     std::wstring cmd = L"\"" + (root / L"node.exe").wstring() + L"\" -r @swc-node/register scripts/commands/epg/grab.ts" +
                        L" \"--channels=" + chFile.wstring() + L"\" \"--output=" + out.wstring() + L"\"" +
-                       L" --days=" + std::to_wstring(days) + L" --maxConnections=5 --timeout=15000";
+                       L" --days=" + std::to_wstring(days) + L" --maxConnections=3 --timeout=15000";
 
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;
@@ -376,6 +515,10 @@ bool Grabber::Start(const std::string& channelsXml, int days, OnLine onLine, OnE
     Log("grabber started: %s", Narrow(cmd).c_str());
 
     reader_ = std::thread([this, rd, out, onLine, onExit] {
+        GrabLogFilter filter;
+        auto emit = [&](std::string_view raw) {
+            for (auto& line : filter.Feed(raw)) onLine(line);
+        };
         std::string pending;
         char buf[4096];
         DWORD got;
@@ -383,12 +526,12 @@ bool Grabber::Start(const std::string& channelsXml, int days, OnLine onLine, OnE
             pending.append(buf, got);
             size_t nl;
             while ((nl = pending.find('\n')) != std::string::npos) {
-                auto line = Trim(pending.substr(0, nl));
+                emit(std::string_view(pending).substr(0, nl));
                 pending.erase(0, nl + 1);
-                if (!line.empty()) onLine(line);
             }
         }
-        if (!Trim(pending).empty()) onLine(Trim(pending));
+        emit(pending);
+        for (auto& line : filter.Finish()) onLine(line);
         CloseHandle(rd);
         WaitForSingleObject(process_, INFINITE);
         DWORD code = 1;

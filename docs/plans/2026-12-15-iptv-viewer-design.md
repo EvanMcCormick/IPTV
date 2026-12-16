@@ -47,8 +47,11 @@ cancellable; rows update live via PostMessage. "Hide unreachable" toggle. Result
 - Bundled grabber: build `custom.channels.xml` from `guides.json` for Favorites or Online channels
   in the current filter (cap 300), picking one site per channel (prefer language match, then the
   site covering the most selected channels). Run
-  `node -r @swc-node/register scripts/commands/epg/grab.ts --channels=… --output=…\guide.xml --days=2 --maxConnections=5`
+  `node -r @swc-node/register scripts/commands/epg/grab.ts --channels=… --output=…\guide.xml --days=2 --maxConnections=3`
   hidden; stream stdout to a log pane; cancellable; optional schedule (default 12 h while running).
+  The log pane shows the grabber's status lines; Node's multi-hundred-line error dumps (for example
+  HTTP 429 from rate-limited sites) are condensed to one line per site and error, with repeat counts
+  at the end.
 - Extra XMLTV sources (URLs/files, .gz OK) in Settings, merged.
 - Parse with XmlLite; times `YYYYMMDDhhmmss ±zzzz` → UTC; drop programmes ended > 6 h ago.
 - Match XMLTV channel id to iptv-org channel id (`X.us`, `X.us@Feed` falls back to base); M3U by `tvg-id`.
